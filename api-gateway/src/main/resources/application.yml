@@ -1,0 +1,104 @@
+spring:
+  application:
+    name: api-gateway
+
+  # ─── Redis — rate limiter token bucket storage ─────────────────────────────
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+  # ─── Spring Cloud Gateway ──────────────────────────────────────────────────
+  cloud:
+    gateway:
+      # Discovery-based load balancing (lb:// URIs)
+      discovery:
+        locator:
+          enabled: false  # Using explicit routes — disable auto-discovery routes
+
+      # Default filters applied to every route (in addition to per-route filters)
+      default-filters:
+        - name: RequestSize
+          args:
+            maxSize: 5MB
+
+      # Global timeouts
+      httpclient:
+        connect-timeout: 2000
+        response-timeout: 10s
+
+      # ─── Circuit Breaker (Resilience4j) ──────────────────────────────────
+      # Circuit breaker configs are named per-service and referenced in RouteConfig.
+      # CLOSED → OPEN after 5 failures in a 10s sliding window.
+      # OPEN → HALF_OPEN after 10s wait duration.
+      # HALF_OPEN → CLOSED after 3 successful test calls.
+
+    circuitbreaker:
+      resilience4j:
+        instances:
+          accounts-cb:
+            slidingWindowSize: 10
+            failureRateThreshold: 50
+            waitDurationInOpenState: 10s
+            permittedNumberOfCallsInHalfOpenState: 3
+            automaticTransitionFromOpenToHalfOpenEnabled: true
+          payments-cb:
+            slidingWindowSize: 10
+            failureRateThreshold: 50
+            waitDurationInOpenState: 10s
+            permittedNumberOfCallsInHalfOpenState: 3
+            automaticTransitionFromOpenToHalfOpenEnabled: true
+          users-cb:
+            slidingWindowSize: 10
+            failureRateThreshold: 50
+            waitDurationInOpenState: 10s
+            permittedNumberOfCallsInHalfOpenState: 3
+            automaticTransitionFromOpenToHalfOpenEnabled: true
+
+server:
+  port: 8080
+
+# ─── JWT configuration ───────────────────────────────────────────────────────
+# Override with a strong secret in production via environment variable.
+app:
+  jwt:
+    secret: ${JWT_SECRET:ThisIsADemoSecretKeyForDevelopmentOnlyNotForProduction1234}
+
+# ─── Actuator / Observability ────────────────────────────────────────────────
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway,metrics,prometheus,circuitbreakers
+  endpoint:
+    health:
+      show-details: always
+    gateway:
+      enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+        spring.cloud.gateway.requests: true
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    name: API Gateway Patterns Demo
+    description: Spring Cloud Gateway — BFF, rate limiting, JWT auth, circuit breaker
+    patterns:
+      - BFF (Mobile / Web)
+      - Per-user Redis rate limiting
+      - JWT validation + header injection
+      - Circuit breaker with fallback
+      - Dynamic route management
+      - Request/response transformation
+
+# ─── Logging ─────────────────────────────────────────────────────────────────
+logging:
+  level:
+    com.demo.gateway: DEBUG
+    org.springframework.cloud.gateway: INFO
+    io.github.resilience4j: INFO

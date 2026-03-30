@@ -1,0 +1,158 @@
+version: "3.9"
+
+# ─── API Gateway Patterns — Full Stack Demo ───────────────────────────────────
+#
+# Services:
+#   api-gateway   :8080  — Spring Cloud Gateway (JWT auth, rate limiting, BFF, circuit breaker)
+#   account-service:8081 — Downstream accounts backend
+#   payment-service:8082 — Downstream payments backend
+#   user-service  :8083  — Downstream users backend
+#   redis         :6379  — Rate limit token bucket storage
+#   prometheus    :9090  — Metrics scraping
+#   grafana       :3000  — Dashboard (admin/admin)
+#
+# Quick start:
+#   docker-compose up --build
+#   curl http://localhost:8080/auth/demo-tokens   # get test tokens
+#   curl http://localhost:8080/mobile/accounts/summary -H "Authorization: Bearer <token>"
+
+networks:
+  gateway-net:
+    driver: bridge
+
+volumes:
+  redis-data:
+  grafana-data:
+  prometheus-data:
+
+services:
+
+  # ─── Infrastructure ─────────────────────────────────────────────────────────
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - gateway-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    networks:
+      - gateway-net
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - gateway-net
+
+  # ─── Downstream Services ────────────────────────────────────────────────────
+
+  account-service:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        MODULE: account-service
+    environment:
+      SPRING_APPLICATION_NAME: account-service
+    ports:
+      - "8081:8081"
+    networks:
+      - gateway-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8081/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  payment-service:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        MODULE: payment-service
+    environment:
+      SPRING_APPLICATION_NAME: payment-service
+    ports:
+      - "8082:8082"
+    networks:
+      - gateway-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8082/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  user-service:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        MODULE: user-service
+    environment:
+      SPRING_APPLICATION_NAME: user-service
+    ports:
+      - "8083:8083"
+    networks:
+      - gateway-net
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8083/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── API Gateway ────────────────────────────────────────────────────────────
+
+  api-gateway:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      args:
+        MODULE: api-gateway
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      # Override with a strong secret in production
+      JWT_SECRET: "ThisIsADemoSecretKeyForDevelopmentOnlyNotForProduction1234"
+      # Static routing to downstream services (no service discovery in this demo)
+      SPRING_CLOUD_GATEWAY_ROUTES_0_ID: direct-accounts
+      SPRING_CLOUD_GATEWAY_ROUTES_0_URI: "http://account-service:8081"
+    ports:
+      - "8080:8080"
+    depends_on:
+      redis:
+        condition: service_healthy
+      account-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+    networks:
+      - gateway-net
